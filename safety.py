@@ -18,6 +18,18 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+
+# The app runs without a console (pythonw). On Windows every ffmpeg/pip call would otherwise
+# pop up its own black command window, so all subprocess.run calls start hidden.
+if sys.platform.startswith("win") and not getattr(subprocess.run, "_hidden", False):
+    _orig_run = subprocess.run
+
+    def _hidden_run(*a, **k):
+        k.setdefault("creationflags", 0x08000000)  # CREATE_NO_WINDOW
+        return _orig_run(*a, **k)
+
+    _hidden_run._hidden = True
+    subprocess.run = _hidden_run
 LOG = HERE / "safety_log.csv"
 
 SEXUAL_RE = re.compile(
