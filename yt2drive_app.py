@@ -26,6 +26,7 @@ import webbrowser
 from pathlib import Path
 
 import tkinter as tk
+import safety as S
 from tkinter import filedialog, messagebox, ttk
 import tkinter.font as tkfont
 
@@ -472,6 +473,8 @@ def run_find(opts, q, cancel):
                         continue
                     vid, views, dur, ch, title = p
                     d = _num(dur)
+                    if S.SEXUAL_RE.search(title) or S.POLICY_RE.search(title):
+                        continue
                     if vid in used or vid in found or not ((60 if COMPILATION else 10) <= d <= 180) or _num(views) < 500:
                         continue
                     if VIRAL:
@@ -514,8 +517,11 @@ def run_find(opts, q, cancel):
         if ALEKS_N:
             comp_urls = [f"https://www.youtube.com/watch?v={v['id']}" for v in picks]
             ale_urls = [f"https://www.youtube.com/watch?v={v['id']}" for v in aleks]
-            for u in comp_urls:
+            for v in picks:
+                u = f"https://www.youtube.com/watch?v={v['id']}"
                 KIND_BY_URL[u] = "compilation"
+                if opts["cc_only"]:  # CC BY requires attribution
+                    CREDIT_BY_URL[u] = f"{v['channel']} on YouTube (CC BY)"
             for u in ale_urls:
                 KIND_BY_URL[u] = "aleks"
             urls = []
@@ -622,6 +628,12 @@ def run_real(urls, opts, q, cancel):
         q.put(("start", i, url))
         vid = youtube_id(url)
         if vid and vid in done_map:
+            # reused upload: still goes through the safety gate (frames read from the Drive copy)
+            q.put(("global", f"Safety check {i + 1}/{len(urls)}…"))
+            ok, why = S.check(done_map[vid], {"title": TITLE_BY_URL.get(url, url)}, Y.FFMPEG)
+            if not ok:
+                q.put(("fail", i, f"Blocked by safety check: {why}"))
+                continue
             q.put(("skip", i, done_map[vid]))
             continue
         path = None
@@ -684,6 +696,20 @@ def run_real(urls, opts, q, cancel):
             q.put(("dl", i, 100, None, 0, 1, 1))
             if cancel.is_set():
                 raise Cancelled()
+
+            # ---------------- safety gate: nothing unsafe reaches Drive or the scheduler
+            q.put(("global", f"Safety check {i + 1}/{len(urls)}…"))
+            ok, why = S.check(path, info, Y.FFMPEG)
+            if not ok:
+                for _ in range(5):
+                    try:
+                        path.unlink(missing_ok=True)
+                        break
+                    except OSError:
+                        time.sleep(1)
+                q.put(("fail", i, f"Blocked by safety check: {why}"))
+                continue
+            q.put(("global", ""))
 
             # ---------------- process (ffmpeg)
             q.put(("stage", i, "process"))
